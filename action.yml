@@ -1,0 +1,33 @@
+name: Oh My Tree
+description: Roll your own pixel Christmas tree and decorate it with your commits.
+author: soovwv
+branding:
+  icon: gift
+  color: green
+inputs:
+  every:
+    description: Commits needed for each new decoration.
+    default: "30"
+  planted:
+    description: Fixed planting time, such as 2026-12-24T00:00:00Z. Left empty, the first run plants the tree and a new one is planted every year.
+    default: ""
+  username:
+    description: Whose tree to grow.
+    default: ${{ github.repository_owner }}
+  branch:
+    description: Branch the image goes to. It is overwritten, so it must hold nothing else.
+    default: tree
+  token:
+    description: Reads the contribution count and pushes the image.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/grow.sh"
+      env:
+        OMT_EVERY: ${{ inputs.every }}
+        OMT_PLANTED: ${{ inputs.planted }}
+        OMT_USERNAME: ${{ inputs.username }}
+        OMT_BRANCH: ${{ inputs.branch }}
+        OMT_TOKEN: ${{ inputs.token }}
