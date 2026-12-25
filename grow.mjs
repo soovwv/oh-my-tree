@@ -1,9 +1,11 @@
 // Draws this year's tree. Reads its settings from the environment; grow.sh and action.yml set them.
 // By hand: OMT_USERNAME=octocat OMT_COMMITS=200 node grow.mjs
 // OMT_USERNAME  whose tree          OMT_EVERY  commits per decoration (30)
+// OMT_SEASON    Winter, Spring, Summer or Autumn instead of today's
 // OMT_PLANTED   fixed planting time OMT_TOKEN  GitHub token, or set OMT_COMMITS to skip GitHub
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { seasonOf } from "./seasons.mjs";
 import { renderTree, traits } from "./tree.mjs";
 
 // A tree keeps its planting time for the rest of the year, then a new one is planted.
@@ -37,8 +39,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const t = traits(name, planted);
   const commits = env.OMT_COMMITS ? Number(env.OMT_COMMITS) : await countCommits(name, planted.slice(0, 4), env.OMT_TOKEN);
   // Draw first: a failure must not leave a half-written tree behind.
-  const svg = renderTree(name, planted, commits, Number(env.OMT_EVERY || 30));
+  const season = env.OMT_SEASON || seasonOf(new Date());
+  const svg = renderTree(name, planted, commits, Number(env.OMT_EVERY || 30), season);
   writeFileSync("tree.svg", svg);
   writeFileSync("planted.txt", `${planted}\n`);
-  console.log(`${name}: ${t.shape} ${t.species.name} with a ${t.pet.name}, planted ${planted}, ${commits} commits, ${svg.match(/>(\d+\/\d+)</)[1]} decorations`);
+  const { tree, pet } = t.year[season] ?? { tree: { name: `${t.shape} ${t.species.name}` }, pet: t.pet };
+  console.log(`${season}, ${name}: ${tree.name} with a ${pet.name} and a ${t.bird.name}, planted ${planted}, ${commits} commits, ${svg.match(/>(\d+\/\d+)</)[1]} decorations`);
 }

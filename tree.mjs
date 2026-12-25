@@ -1,7 +1,8 @@
 // The moment a tree is planted plus the GitHub username decide everything about it.
 // Decorations hang one by one, in fixed slots, as the year's commits add up.
 // Pure drawing code: no files, no network, no dependencies. grow.mjs runs it.
-import { ITEMS, PALETTE, PETS, TOPPERS } from "./catalog.mjs";
+import { BIRDS, ITEMS, PALETTE, PETS, TOPPERS } from "./catalog.mjs";
+import { SEASONS } from "./seasons.mjs";
 
 // Part of every roll. Changing it changes every tree already planted, so only a new major version may.
 const SALT = "2026";
@@ -40,10 +41,7 @@ export const SPECIES = [
 ];
 const RAINBOW = ["#e8504a", "#f08c3a", "#eac53f", "#4fb061", "#3f8fd6", "#8a5fd0"];
 const SKIES = [
-  { name: "night", weight: 40, top: "#14224a", bottom: "#2a3d73" },
-  { name: "aurora", weight: 20, top: "#0f1f3d", bottom: "#1d4a5c" },
-  { name: "dusk", weight: 20, top: "#3a2a5e", bottom: "#c0688a" },
-  { name: "full moon", weight: 20, top: "#101a38", bottom: "#26365f" },
+  { name: "night", weight: 40 }, { name: "aurora", weight: 20 }, { name: "dusk", weight: 20 }, { name: "full moon", weight: 20 },
 ];
 const BAUBLES = [
   ["#e8433c", "#ffd54a", "#ffffff"], ["#6cc4ff", "#ffffff", "#b79cff"], ["#ff9ed2", "#ffe27a", "#8ff0c4"],
@@ -138,21 +136,55 @@ export function traits(name, planted) {
     sky: stream(id, "sky").weighted(SKIES),
     topper: stream(id, "topper").weighted(TOPPERS),
     pet: stream(id, "pet").weighted(PETS),
+    bird: stream(id, "bird").weighted(BIRDS),
     items: Array.from({ length: count }, () => roll.weighted(ITEMS)),
     baubles, count, garland,
+    // Spring, summer and autumn each roll their own tree and animal.
+    year: Object.fromEntries(Object.entries(SEASONS).filter(([, s]) => s.trees).map(([k, s]) => [k, { tree: stream(id, `tree:${k}`).weighted(s.trees), pet: stream(id, `pet:${k}`).weighted(s.pets) }])),
     ...shape(id),
   };
 }
 
+// A spring, summer or autumn tree: its trunk and leaves, and one slot for everything that can grow on it.
+function grove(kind, r, most) {
+  const { blobs, cells = [], trunk, near, gap = 3, ringed } = kind.grow(r), P = 12, X = 294, Y = 84;
+  const inside = new Set(cells.map(([c, row]) => `${c},${row}`));
+  for (const [cx, cy, w, h] of blobs) for (let row = Math.ceil(cy - h); row <= cy + h; row++) for (let c = Math.ceil(cx - w); c <= cx + w; c++) if (((c - cx) / w) ** 2 + ((row - cy) / h) ** 2 <= 1) inside.add(`${c},${row}`);
+  const has = (c, row) => inside.has(`${c},${row}`), all = [...inside].map((k) => k.split(",").map(Number));
+  let art = "";
+  trunk.forEach(([c, row, w, h], i) => {
+    const x = X + 6 + c * P, y = Y + row * P;
+    if (kind.bark.length > 2) for (let k = 0; k < h * 2; k++) art += rect(x, y + k * 6, w * P, 6.1, kind.bark[(k + i) % kind.bark.length]);
+    else art += rect(x, y, w * P, h * P + 0.1, kind.bark[ringed && i % 2 ? 1 : 0]) + (w >= 2 ? rect(x, y, w * 4, h * P + 0.1, kind.bark[1]) : "");
+  });
+  const rows = all.map(([, row]) => row), first = Math.min(...rows), span = Math.max(...rows) - first + 1;
+  for (const [c, row] of all) {
+    const roll = r.next(), lit = !has(c, row - 1), dark = !has(c, row + 1);
+    const colour = kind.leaf.length > 3 ? kind.leaf[Math.floor(((row - first) * kind.leaf.length) / span)] : kind.leaf[lit ? 1 : dark ? 2 : roll < 0.18 ? 1 : roll < 0.36 ? 2 : 0];
+    art += rect(X + c * P, Y + row * P, P + 0.1, P + 0.1, colour);
+  }
+  // Fruit keeps to the inside of the leaves; coconuts keep to the crown.
+  const open = all.filter(([c, row]) => (near ? Math.hypot(c - near[0], row - near[1]) <= near[2] : has(c - 1, row) && has(c + 1, row) && has(c, row - 1) && has(c, row + 1)));
+  const spots = [];
+  for (let tries = 0; tries < 400 && spots.length < most; tries++) {
+    const [c, row] = r.pick(open);
+    if (spots.every(([a, b]) => Math.max(Math.abs(a - c), Math.abs(b - row)) >= gap)) spots.push([c, row]);
+  }
+  const Q = 3.6, half = (kind.art[0].length * Q) / 2, pal = { ...PALETTE, ...kind.colors };
+  return { art, half, fruit: spots.map(([c, row], i) => `<g data-item="${kind.name}" transform="translate(${n1(300 + c * P - half)},${n1(Y + (row + 0.5) * P - half)})"><g class="orn" style="animation-delay:-${n1(i * 0.4)}s">${pixels(kind.art, Q, { pal })}</g></g>`) };
+}
+
 // The seed fixes every slot and the order they fill in. Commits only decide how many are filled:
-// one more for each `every` commits.
-export function renderTree(name, planted, commits = Infinity, every = 30) {
+// one more for each `every` commits. In winter that is the Christmas tree; other seasons have a tree of their own.
+export function renderTree(name, planted, commits = Infinity, every = 30, season = "Winter") {
+  const S = SEASONS[season];
+  if (!S) throw new Error("season must be Winter, Spring, Summer or Autumn");
   if (!Number.isInteger(every) || every < 1) throw new Error("every must be a whole number, 1 or more");
   if (!(commits >= 0)) throw new Error("commits must be a non-negative number");
   const T = traits(name, planted), id = seed(name, planted);
   // Cells scale so that every tree fills the frame, however many rows it has.
   const PX = Math.floor(276 / T.half.length), CX = 300, TOP = 338 - T.half.length * PX;
-  const leaf = stream(id, "leaf"), place = stream(id, "place"), scene = stream(id, "scene");
+  const leaf = stream(id, "leaf"), place = stream(id, "place"), scene = stream(id, "scene"), now = T.year[season], turn = stream(id, `scene:${season}`);
 
   // Ornaments: interior cells only, kept apart so they never overlap.
   const cells = T.half.flatMap((h, r) => (r < 2 ? [] : Array.from({ length: Math.max(0, 2 * h - 1) }, (_, i) => [r, i - h + 1 + T.lean[r]])));
@@ -194,12 +226,21 @@ export function renderTree(name, planted, commits = Infinity, every = 30) {
 
   const gifts = [];
   let sky = "", flakes = "";
-  for (let i = 0; i < 45; i++) sky += rect(scene.int(2, 596), scene.int(4, 300), 2, 2, scene.pick(["#dfe9ff", "#8fa3d6", "#8fa3d6"]));
-  if (T.sky.name === "full moon") sky += `<circle cx="505" cy="72" r="26" fill="#fff4cf"/><circle cx="496" cy="66" r="5" fill="#ecdca9"/><circle cx="513" cy="81" r="4" fill="#ecdca9"/>`;
-  if (T.sky.name === "aurora") sky += `<g class="aurora" fill="none" stroke-width="22" opacity=".35"><path d="M-20 90Q120 30 280 85T620 60" stroke="#5ff0b4"/><path d="M-20 125Q160 70 320 120T620 95" stroke="#7aa8ff"/></g>`;
+  const drift = S.drift.colors === "leaf" ? now.tree.leaf : S.drift.colors, fallen = S.litter === "leaf" ? now.tree.leaf : S.litter;
+  for (let i = 0; i < 45; i++) {
+    const star = rect(scene.int(2, 596), scene.int(4, 300), 2, 2, scene.pick(["#dfe9ff", "#8fa3d6", "#8fa3d6"]));
+    if (!S.day) sky += star;
+  }
+  // By day the moon is a sun and the aurora a rainbow.
+  if (S.day && T.sky.name === "full moon") sky += `<circle cx="505" cy="80" r="42" fill="#ffe27a" opacity=".25"/><circle cx="505" cy="80" r="28" fill="#ffe27a"/>`;
+  else if (S.day && T.sky.name === "aurora") sky += `<g fill="none" stroke-width="9" opacity=".6">${RAINBOW.map((c, i) => `<circle cx="300" cy="350" r="${282 - i * 9}" stroke="${c}"/>`).join("")}</g>`;
+  if (S.day) for (const [x, y, k] of [[70, 92, 1], [430, 128, 0.8], [250, 40, 0.6]]) sky += `<g opacity=".85" transform="translate(${x},${y}) scale(${k})">${rect(0, 16, 88, 16, "#fff")}${rect(16, 8, 56, 8, "#fff")}${rect(28, 0, 24, 8, "#fff")}</g>`;
+  if (!S.day && T.sky.name === "full moon") sky += `<circle cx="505" cy="72" r="26" fill="#fff4cf"/><circle cx="496" cy="66" r="5" fill="#ecdca9"/><circle cx="513" cy="81" r="4" fill="#ecdca9"/>`;
+  if (!S.day && T.sky.name === "aurora") sky += `<g class="aurora" fill="none" stroke-width="22" opacity=".35"><path d="M-20 90Q120 30 280 85T620 60" stroke="#5ff0b4"/><path d="M-20 125Q160 70 320 120T620 95" stroke="#7aa8ff"/></g>`;
   for (let i = 0; i < 40; i++) {
     const s = scene.int(2, 3);
-    flakes += `<rect class="flake" style="animation-duration:${scene.int(7, 14)}s;animation-delay:-${scene.int(0, 14)}s" x="${scene.int(0, 596)}" y="-6" width="${s}" height="${s}" fill="#fff"/>`;
+    const flake = `<rect class="flake" style="animation-duration:${scene.int(7, 14)}s;animation-delay:-${scene.int(0, 14)}s" x="${scene.int(0, 596)}" y="-6" width="${s}" height="${s}" fill="${drift[i % drift.length]}"/>`;
+    if (i < S.drift.count) flakes += flake;
   }
   const spotsX = [232, 262, 326, 356];
   for (const gx of spotsX.slice(0, scene.int(1, 4))) {
@@ -208,53 +249,76 @@ export function renderTree(name, planted, commits = Infinity, every = 30) {
     gifts.push(`<g transform="translate(300,360) scale(1.7) translate(-300,-258)">${drawn}</g>`);
   }
 
-  const F = T.pet, pal = { ...PALETTE, ...F.colors }, FP = 3.4, fw = n1(F.art[0].length * FP), fy = n1(394 - (F.art.length + F.legs[0].length) * FP);
+  let litter = "";
+  if (fallen.length) for (let i = 0; i < 34; i++) litter += rect(turn.int(4, 590), turn.int(364, 394), 5, 4, turn.pick(fallen));
+  const B = T.bird, bw = B.wings[0][0].length * B.size, by = 64, mid = (B.wings[0].length * B.size) / 2;
+  const sparks = (B.trail ?? []).map((c, i) => rect(-14 - i * 15, mid + (i % 2) * 6, 10 - i, 10 - i, c)).join("");
+  const first = B.wings.map((art, i) => `<g class="leg${i} wing">${pixels(art, B.size, { pal: { ...PALETTE, ...B.colors } })}</g>`).join("");
+  const birds = `<g class="fly"><g class="bob"><g id="bird">${sparks}${first}</g>${B.flock.slice(1).map(([x, y]) => `<use href="#bird" x="${x}" y="${y}"/>`).join("")}</g></g>`;
+
+  const F = now?.pet ?? T.pet, pal = { ...PALETTE, ...F.colors }, FP = 3.4, fw = n1(F.art[0].length * FP), fy = n1(394 - (F.art.length + F.legs[0].length) * FP);
   const ty = TOP - 18, tx = CX + T.lean[0] * PX;
   const friend = `<g class="walk"><g class="flip">${F.legs.map((l, i) => `<g class="leg${i}">${pixels(l, FP, { y0: F.art.length, pal })}</g>`).join("")}${pixels(F.art, FP, { pal })}</g></g>`;
   const topper = `<circle cx="${tx}" cy="${ty}" r="34" fill="#ffe27a" opacity=".16"/><g class="top"><g transform="translate(${tx - 22.5},${ty - 22.5})">${pixels(T.topper.art, 5)}</g></g>`;
 
   // Shuffle by username, then always finish with the topper.
   const order = stream(id, "order");
-  const slots = [...strings.filter(Boolean), ...hung, ...gifts, friend].map((svg, z) => ({ svg, z, key: order.next() }))
+  let slots = [...strings.filter(Boolean), ...hung, ...gifts, friend].map((svg, z) => ({ svg, z, key: order.next() }))
     .sort((a, b) => a.key - b.key).concat({ svg: topper, z: 99 });
+  let swing = ow / 2, kind = `${T.shape} ${T.species.name}`;
+  if (now) {
+    // The animal arrives at the same point of the year as the winter pet.
+    const g = grove(now.tree, stream(id, `grove:${season}`), T.count + 4), at = Math.min(g.fruit.length, slots.findIndex((s) => s.svg === friend));
+    slots = g.fruit.map((svg, z) => ({ svg, z }));
+    slots.splice(at, 0, { svg: friend, z: 99 });
+    [tree, swing, kind] = [g.art, g.half, now.tree.name];
+  }
   const filled = Math.min(slots.length, Math.floor(commits / every));
   const items = slots.slice(0, filled).sort((a, b) => a.z - b.z).map((s) => `<g class="item">${s.svg}</g>`).join("\n");
   const progress = filled === slots.length ? "complete!" : `next at ${(filled + 1) * every} commits`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400" role="img" aria-label="${name}'s Christmas tree: ${T.shape} ${T.species.name}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400" role="img" aria-label="${name}'s ${now ? season.toLowerCase() : "Christmas"} tree: ${kind}">
 <style>
 text{font-family:ui-monospace,Menlo,Consolas,monospace}
-.orn{animation:sway 3s ease-in-out infinite;transform-origin:${n1(ow / 2)}px 0}
+.orn{animation:sway 3s ease-in-out infinite;transform-origin:${n1(swing)}px 0}
 .bulb{animation:blink 2s steps(1) infinite}
 .top{transform-origin:${tx}px ${ty}px;animation:pulse 2s ease-in-out infinite}
 .aurora{animation:drift 9s ease-in-out infinite}
 .flake{animation:fall 10s linear infinite}
 .leg0{animation:step .6s steps(1) infinite}
 .leg1{opacity:0;animation:step .6s steps(1) -.3s infinite}
+.wing{animation-duration:.4s}
+.leg1.wing{animation-delay:-.2s}
+.fly{transform:translate(${n1(590 - bw)}px,${by}px);animation:fly 24s linear -9s infinite}
+.bob{animation:bob 3s ease-in-out infinite}
 .walk{transform:translate(20px,${fy}px);animation:walk 28s linear infinite}
 .flip{animation:flip 28s linear infinite}
 @keyframes sway{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
 @keyframes blink{50%{opacity:.25}}
 @keyframes pulse{50%{transform:scale(1.12)}}
 @keyframes drift{50%{transform:translateY(12px)}}
-@keyframes fall{to{transform:translate(14px,412px)}}
+@keyframes fall{to{transform:translate(${S.drift.sway}px,412px)}}
+@keyframes fly{0%{transform:translate(${n1(-bw - 10)}px,${by}px)}100%{transform:translate(800px,${by - 14}px)}}
+@keyframes bob{50%{transform:translateY(9px)}}
 @keyframes step{0%{opacity:1}50%,100%{opacity:0}}
 @keyframes walk{0%,100%{transform:translate(20px,${fy}px)}48%,52%{transform:translate(${n1(580 - fw)}px,${fy}px)}}
 @keyframes flip{0%,49.9%{transform:none}50%,99.9%{transform:translate(${fw}px,0) scale(-1,1)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.flake{display:none}}
 </style>
-<defs><clipPath id="clip"><rect width="600" height="400" rx="10"/></clipPath><linearGradient id="sky" x2="0" y2="1"><stop stop-color="${T.sky.top}"/><stop offset="1" stop-color="${T.sky.bottom}"/></linearGradient></defs>
+<defs><clipPath id="clip"><rect width="600" height="400" rx="10"/></clipPath><linearGradient id="sky" x2="0" y2="1"><stop stop-color="${S.skies[T.sky.name][0]}"/><stop offset="1" stop-color="${S.skies[T.sky.name][1]}"/></linearGradient></defs>
 <g clip-path="url(#clip)">
 <rect width="600" height="400" fill="url(#sky)"/>
 ${sky}
-<path d="M0 352V344H90V338H210V334H390V338H500V344H600V400H0Z" fill="#dcebfa"/>
-<path d="M0 362H140V356H460V362H600V400H0Z" fill="#f6fbff"/>
+<path d="M0 352V344H90V338H210V334H390V338H500V344H600V400H0Z" fill="${S.ground[0]}"/>
+<path d="M0 362H140V356H460V362H600V400H0Z" fill="${S.ground[1]}"/>
+${litter}
 ${tree}
 ${items}
+${birds}
 <text x="16" y="26" font-size="14" font-weight="700" fill="#fff">${name}</text>
-<text x="16" y="42" font-size="11" fill="#d5dff7">${T.shape} ${T.species.name}</text>
-<text x="16" y="57" font-size="10" fill="#aebbe0">planted ${planted.slice(0, 10)}</text>
+<text x="16" y="42" font-size="11" fill="${S.day ? "#fff" : "#d5dff7"}">${kind}</text>
+<text x="16" y="57" font-size="10" fill="${S.day ? "#fff" : "#c3cdec"}">planted ${planted.slice(0, 10)}</text>
 <text x="584" y="26" font-size="12" font-weight="700" text-anchor="end" fill="#fff">${filled}/${slots.length}</text>
-<text x="584" y="42" font-size="11" text-anchor="end" fill="#d5dff7">${progress}</text>
+<text x="584" y="42" font-size="11" text-anchor="end" fill="${S.day ? "#fff" : "#d5dff7"}">${progress}</text>
 ${flakes}
 </g>
 </svg>
